@@ -33,9 +33,19 @@ class WebSocketService {
     return this;
   }
 
+  // 统一使用 wss：https 页面下自动将 ws:// 升级为 wss://
+  normalizeUrl(url) {
+    if (typeof url !== 'string') return url;
+    if (window.location.protocol === 'https:' && url.startsWith('ws://')) {
+      return 'wss://' + url.slice('ws://'.length);
+    }
+    return url;
+  }
+
   // 启动连接
   connect() {
     if (this.isConnecting || !this.url) return;
+    this.url = this.normalizeUrl(this.url);
     this.isConnecting = true;
     // 先关闭现有连接，避免连接泄漏和状态混乱
     if (this.ws) {

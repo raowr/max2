@@ -455,7 +455,7 @@ export default {
         } else {
           console.warn('VITE_WS_URL is not defined, using default WebSocket URL')
           // 可以在这里设置一个默认的 WebSocket URL
-          websocket.connect('ws://127.0.0.1:8000/enter')
+          websocket.init({ url: 'wss://127.0.0.1:8000/enter', reconnectInterval: 5000, heartbeatInterval: 10000 }).connect()
         }
       }, 100)
       this.$router.push('/index');
@@ -488,7 +488,7 @@ export default {
         const token = userData.token || userData.Token;
         
         // 构建 WebSocket URL
-        const wsUrl = `ws://${node}/enter?user_name=${encodeURIComponent(username)}&token=${encodeURIComponent(token)}`;
+        const wsUrl = `wss://${node}/enter?user_name=${encodeURIComponent(username)}&token=${encodeURIComponent(token)}`;
         
         console.log('尝试连接 WebSocket:', wsUrl);
 

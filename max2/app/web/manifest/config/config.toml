@@ -1,3 +1,6 @@
+[server]
+    address = ":81"
+
 [viewer]
     paths       = ["resource/template"]
     defaultFile = "index.html"
