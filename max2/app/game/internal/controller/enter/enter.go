@@ -67,6 +67,9 @@ func init() {
 
 	clientCache = gcache.New()
 
+	// 注入游戏结束回调：踢除已离线的玩家
+	room.GameOverHook = handleGameOverKickOffline
+
 }
 
 // 生成缓存键

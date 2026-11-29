@@ -129,6 +129,9 @@ func (c *ControllerV1) Enter(ctx context.Context, req *v1.EnterReq) (res *v1.Ent
 
 	g.Log().Infof(ctx, "用户 %s 连接成功", userName)
 
+	// 上线：设置在线状态（TTL 90秒，需心跳续期，防止gate崩溃后永久假在线）
+	service.Cache().Set(ctx, consts.PlayerOnlinePrefix+userName, "1", 90*time.Second)
+
 	// 启动协程（增加退出日志）
 	go client.readLoop(connCtx)
 	go client.writeLoop(connCtx)
@@ -163,6 +166,8 @@ func (c *Client) readLoop(ctx context.Context) {
 
 		// 只要成功接收到消息，无论后续处理是否成功，都更新心跳
 		c.heartbeat = time.Now()
+		// 续期在线状态（只要有消息就刷新TTL，防止key过期误判离线）
+		service.Cache().Set(ctx, consts.PlayerOnlinePrefix+c.userName, "1", 90*time.Second)
 
 		// 增加用户在线时长
 		if isTip, hour := health.AddPlayTimeForUser(ctx, c.userName, 1); isTip {
@@ -379,6 +384,9 @@ func (c *Client) closeConnection(reason string) {
 		c.conn.Close()
 		c.conn = nil // 关键：设置为 nil，防止重复关闭
 	}
+
+	// 下线：移除在线状态（本局结束后由game_user的GameOverHook踢除房间内玩家）
+	service.Cache().Remove(context.Background(), consts.PlayerOnlinePrefix+c.userName)
 
 	// 最后清理资源
 	clientsMu.Lock()

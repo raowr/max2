@@ -23,6 +23,7 @@ const (
 	RoomInfoPrefix       = "room:info:"
 	RoomFriendMsgPrefix  = "room:friend:msg:"
 	PlayerPlayCardPrefix = "player:play:card:" //redis中玩家出牌的牌
+	PlayerOnlinePrefix   = "player:online:"    //玩家在线状态（key存在即为在线）
 )
 
 var JwtKey = "db03d23b03ec405793b38f10592a2f34" // jwt密钥

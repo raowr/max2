@@ -111,6 +111,9 @@ type overMsg struct {
 	Win     int64  `json:"win"`     //当次赢分,正数为赢，负数为输
 }
 
+// GameOverHook 游戏结束回调，由外部包注入（例如踢除离线玩家）
+var GameOverHook func(room *Room)
+
 type Users struct {
 	Id       uint   `json:"id"       orm:"id"       description:"自增ID"`
 	Name     string `json:"name"     orm:"name"     description:"用户名称"`

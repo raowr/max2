@@ -20,6 +20,8 @@ var (
 	// fake *faker.Faker
 
 	err error
+
+	gamePubClient *gredis.Redis // 包级发布客户端，供离线踢除等包级逻辑推送消息
 )
 
 // 客户端连接结构体
@@ -67,6 +69,9 @@ func init() {
 	rmMu.Unlock()
 
 	clientCache = gcache.New()
+
+	// 注入游戏结束回调：踢除已离线的玩家
+	room.GameOverHook = handleGameOverKickOffline
 
 	// 先尝试简体中文
 	// fake, err = faker.New("zh-CN")

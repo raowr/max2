@@ -24,6 +24,7 @@ const (
 	RoomInfoPrefix       = "room:info:"
 	RoomFriendMsgPrefix  = "room:friend:msg:"
 	PlayerPlayCardPrefix = "player:play:card:" //redis中玩家出牌的牌
+	PlayerOnlinePrefix   = "player:online:"    //玩家在线状态（key存在即为在线）
 	PlayTimePrefix       = "playtime:"
 	LastRemindPrefix     = "last_remind:"
 )

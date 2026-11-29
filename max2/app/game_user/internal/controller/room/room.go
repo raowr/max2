@@ -694,6 +694,10 @@ func (room *Room) GameLoop(ctx context.Context) {
 			service.Cache().Set(ctx, consts.RoomInfoPrefix+room.ID, roomJsonStr, 24*time.Hour)
 		}()
 		wg.Wait()
+		// 游戏结束后处理离线玩家（踢除等），由外部注入
+		if GameOverHook != nil {
+			GameOverHook(room)
+		}
 		return
 	}
 

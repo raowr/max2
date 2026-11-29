@@ -121,6 +121,13 @@ func (c *ControllerV1) Enter(ctx context.Context, req *v1.EnterReq) (res *v1.Ent
 
 	g.Log().Infof(ctx, "用户 %s 连接成功", userID)
 
+	// 玩家（重）上线：若已在房间中，恢复在线状态
+	rmMu.Lock()
+	if p, ok := rm.PlayerList[userID]; ok {
+		p.Online = true
+	}
+	rmMu.Unlock()
+
 	// 启动协程（增加退出日志）
 	go client.readLoop(connCtx)
 	go client.readServe(connCtx)
@@ -520,17 +527,25 @@ func (c *Client) handlePlay(ctx context.Context) {
 		return
 	}
 	roomInfo, ok := rm.Rooms[player.RoomID]
-	rmMu.RUnlock()
-
 	if !ok {
+		rmMu.RUnlock()
 		g.Log().Errorf(ctx, "用户 %s 房间不存在", c.userID)
 		return
 	}
+	// 统计在线人数（离线人类玩家不计入，AI 视为在线）
+	onlineCount := 0
+	for _, p := range roomInfo.Players {
+		if p.Type == room.Human && !p.Online {
+			continue
+		}
+		onlineCount++
+	}
+	rmMu.RUnlock()
 
 	// 启动游戏逻辑（传入上下文，支持取消）
-	//判断人数是否足够
-	if len(roomInfo.Players) < 4 {
-		g.Log().Errorf(ctx, "用户 %s 房间人数不足", c.userID)
+	//判断在线人数是否足够
+	if onlineCount < 4 {
+		g.Log().Errorf(ctx, "用户 %s 房间在线人数不足", c.userID)
 		return
 	}
 
@@ -1015,6 +1030,12 @@ func (c *Client) closeConnection(reason string) {
 		g.Log().Infof(context.Background(), "用户 %s roomChan 已关闭", c.userID)
 	}
 
+	// 玩家下线：标记为离线（本局结束后由 GameOverHook 踢除）
+	if p, ok := rm.PlayerList[c.userID]; ok {
+		p.Online = false
+		g.Log().Infof(logCtx, "用户 %s 标记为离线", c.userID)
+	}
+
 	// 最后清理资源
 	clientsMu.Lock()
 	err := removeClient(c.userID)
@@ -1060,6 +1081,40 @@ func (c *Client) clearRoom(ctx context.Context) {
 		// 从玩家列表移除旧玩家
 		delete(rm.PlayerList, c.userID)
 	}
+}
+
+// handleGameOverKickOffline 游戏结束后踢除已离线的人类玩家
+func handleGameOverKickOffline(r *room.Room) {
+	logCtx := context.Background()
+
+	rmMu.Lock()
+	defer rmMu.Unlock()
+
+	roomInfo, ok := rm.Rooms[r.ID]
+	if !ok {
+		return
+	}
+
+	// 收集离线的人类玩家
+	offline := make([]*room.Player, 0)
+	for _, p := range roomInfo.Players {
+		if p.Type == room.Human && !p.Online {
+			offline = append(offline, p)
+		}
+	}
+	if len(offline) == 0 {
+		return
+	}
+
+	for _, p := range offline {
+		roomInfo.RemovePlayer(p)
+		delete(rm.PlayerList, p.UserId)
+		g.Log().Infof(logCtx, "游戏结束踢除离线玩家 %s (房间 %s)", p.UserId, roomInfo.ID)
+	}
+
+	// 通知房间内剩余玩家更新玩家列表
+	playerDTOs := getPlayers(roomInfo)
+	roomInfo.SendRoomMessage(consts.JoinRoom, playerDTOs)
 }
 
 /*

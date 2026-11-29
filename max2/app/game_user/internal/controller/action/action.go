@@ -32,6 +32,7 @@ type Controller struct {
 }
 
 func Register(s *grpcx.GrpcServer) {
+	gamePubClient = g.Redis()
 	v1.RegisterActionServer(s.Server, &Controller{
 		subClient: g.Redis(),
 		pubClient: g.Redis(),
@@ -460,16 +461,28 @@ func (c *Controller) handlePlay(ctx context.Context, req *v1.SendActionReq) {
 		return
 	}
 
-	// 启动游戏逻辑（传入上下文，支持取消）
-	//判断人数是否足够
-	if len(roomInfo.Players) < 4 {
-		g.Log().Errorf(ctx, "用户 %s 房间人数不足", req.From)
-		return
-	}
-
 	//判断游戏进行中不能再次play,避免同一房间多次play
 	if roomInfo.IsPlaying || roomInfo.Status == 1 {
 		g.Log().Errorf(ctx, "用户 %s 房间 %s 进行中不能再次开始比赛", req.From, roomInfo.ID)
+		return
+	}
+
+	// 清理等待阶段已掉线的玩家（防止掉线玩家一直占座导致人数虚高）
+	kickOfflineFromRoom(ctx, roomInfo)
+
+	// 统计在线人数（离线人类玩家不计入，AI视为在线）
+	onlineCount := 0
+	for _, p := range roomInfo.Players {
+		if p.Type == room.AI {
+			onlineCount++
+			continue
+		}
+		if service.Cache().Get(ctx, consts.PlayerOnlinePrefix+p.UserName).Bytes() != nil {
+			onlineCount++
+		}
+	}
+	if onlineCount < 4 {
+		g.Log().Errorf(ctx, "用户 %s 房间在线人数不足", req.From)
 		return
 	}
 
@@ -752,4 +765,122 @@ func (c *Controller) encodeMessage(ctx context.Context, msg *v1.SendActionReq) [
 		return []byte(`{"type":"error","data":"消息编码失败"}`)
 	}
 	return msgBytes
+}
+
+// handleGameOverKickOffline 游戏结束后踢除已离线的人类玩家（GameOverHook 实现）
+func handleGameOverKickOffline(r *room.Room) {
+	kickOfflineFromRoom(context.Background(), r)
+}
+
+// kickOfflineFromRoom 移除房间中已掉线的人类玩家，修改roomInfo并回写缓存、同步内存、通知剩余玩家
+// 返回是否有玩家被踢除
+func kickOfflineFromRoom(ctx context.Context, roomInfo *room.Room) bool {
+	// 收集离线的人类玩家
+	offline := make([]*room.Player, 0)
+	for _, p := range roomInfo.Players {
+		if p.Type == room.Human && service.Cache().Get(ctx, consts.PlayerOnlinePrefix+p.UserName).Bytes() == nil {
+			offline = append(offline, p)
+		}
+	}
+	if len(offline) == 0 {
+		return false
+	}
+
+	rmMu.Lock()
+	defer rmMu.Unlock()
+
+	offlineSet := make(map[string]bool, len(offline))
+	for _, o := range offline {
+		offlineSet[o.UserName] = true
+	}
+	keep := make([]*room.Player, 0, len(roomInfo.Players))
+	for _, p := range roomInfo.Players {
+		if !offlineSet[p.UserName] {
+			keep = append(keep, p)
+		}
+	}
+	roomInfo.Players = keep
+
+	// 重排玩家ID（房主ID=0保留，不在则转让给第一个玩家），与handleLeaveRoom保持一致
+	reorderPlayerIDs(roomInfo)
+
+	// 同步内存：rm.PlayerList 与 rm.Rooms
+	for _, o := range offline {
+		delete(rm.PlayerList, o.UserName)
+	}
+	if r, ok := rm.Rooms[roomInfo.ID]; ok {
+		r.Players = keep
+	}
+
+	// 回写房间缓存
+	roomJsonStr, err := json.Marshal(roomInfo)
+	if err != nil {
+		g.Log().Error(ctx, err)
+	}
+	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+
+	// 通知房间内剩余玩家更新玩家列表
+	publishPlayersUpdate(ctx, roomInfo)
+
+	for _, o := range offline {
+		g.Log().Infof(ctx, "踢除离线玩家 %s (房间 %s)", o.UserName, roomInfo.ID)
+	}
+	return true
+}
+
+// reorderPlayerIDs 重排玩家ID：房主(ID==0)保留，不在则转让给首位玩家，其余从1顺延
+func reorderPlayerIDs(roomInfo *room.Room) {
+	if len(roomInfo.Players) == 0 {
+		return
+	}
+	hasHomeowner := false
+	for _, p := range roomInfo.Players {
+		if p.ID == 0 {
+			hasHomeowner = true
+			break
+		}
+	}
+	if !hasHomeowner {
+		roomInfo.Players[0].ID = 0
+		roomInfo.NextPlayerID = 1
+		for i := 1; i < len(roomInfo.Players); i++ {
+			roomInfo.Players[i].ID = roomInfo.NextPlayerID
+			roomInfo.NextPlayerID++
+		}
+		return
+	}
+	roomInfo.NextPlayerID = 1
+	for _, p := range roomInfo.Players {
+		if p.ID == 0 {
+			continue
+		}
+		p.ID = roomInfo.NextPlayerID
+		roomInfo.NextPlayerID++
+	}
+}
+
+// publishPlayersUpdate 向房间内所有人类玩家推送更新后的玩家列表
+func publishPlayersUpdate(ctx context.Context, roomInfo *room.Room) {
+	if gamePubClient == nil {
+		return
+	}
+	playerDTOs := getPlayers(roomInfo)
+	msgData := &v1.SendActionReq{
+		Type: consts.JoinRoom,
+		Data: gconv.String(playerDTOs),
+	}
+	for _, player := range roomInfo.Players {
+		if player.Type != room.Human {
+			continue
+		}
+		msgData.From = player.UserName
+		msgBytes, err := gjson.Encode(msgData)
+		if err != nil {
+			g.Log().Errorf(ctx, "用户 %s 消息编码失败: %v", player.UserName, err)
+			continue
+		}
+		if _, err := gamePubClient.Publish(ctx, consts.PlayerMsgPrefix+player.UserName, msgBytes); err != nil {
+			g.Log().Errorf(ctx, "用户 %s 发送消息失败: %v", player.UserName, err)
+		}
+	}
 }

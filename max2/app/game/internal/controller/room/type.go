@@ -61,6 +61,7 @@ type Player struct {
 	Point       int64            //积分，总积分
 	UserId      string           //用户id
 	MsgChan     chan RoomMsg     // 玩家消息通道
+	Online      bool             //是否在线
 }
 
 // 房间结构体
@@ -104,3 +105,6 @@ type overMsg struct {
 	Point   int64  `json:"point"`   //玩家总瓜子数
 	Win     int64  `json:"win"`     //当次赢分,正数为赢，负数为输
 }
+
+// GameOverHook 游戏结束回调，由外部包注入（例如踢除离线玩家）
+var GameOverHook func(room *Room)

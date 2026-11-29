@@ -37,6 +37,7 @@ func (room *Room) CreatePlayer(name string, playerType PlayerType) *Player {
 		CardNum:     13,
 		Point:       GetGameInitPoint(), //初始积分
 		RoomID:      room.ID,
+		Online:      true, //玩家创建即在线
 		//UserId: 	 generateUserID(),//初始化用户ID
 	}
 	if player.Type == Human {
@@ -578,6 +579,10 @@ func (room *Room) GameLoop(ctx context.Context) {
 		room.passCount = 0
 		g.Log().Infof(ctx, "\n游戏结束！恭喜%s！获胜\n", winName)
 		wg.Wait()
+		// 游戏结束后处理离线玩家（踢除等），由外部注入
+		if GameOverHook != nil {
+			GameOverHook(room)
+		}
 		return
 	}
 
@@ -940,6 +945,33 @@ func (room *Room) safeSendRoomMessage(msgType string, data any) {
 // 提供给外部使用
 func (room *Room) SendRoomMessage(msgType string, data any) {
 	room.safeSendRoomMessage(msgType, data)
+}
+
+// RemovePlayer 从房间中移除玩家并安全关闭其消息通道
+func (room *Room) RemovePlayer(player *Player) {
+	room.mutex.Lock()
+	// 从房间玩家列表中移除
+	for i, p := range room.Players {
+		if p.ID == player.ID {
+			room.Players = append(room.Players[:i], room.Players[i+1:]...)
+			break
+		}
+	}
+	ch := player.MsgChan
+	player.MsgChan = nil
+	room.mutex.Unlock()
+
+	// 在锁外关闭通道，避免与读取方死锁
+	if ch != nil {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					g.Log().Warningf(ctx, "关闭玩家 %s 消息通道时发生panic: %v", player.Name, r)
+				}
+			}()
+			close(ch)
+		}()
+	}
 }
 
 // 显示房间列表
