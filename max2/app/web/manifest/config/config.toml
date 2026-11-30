@@ -2,7 +2,7 @@
     address = ":81"
 
 [viewer]
-    paths       = ["resource/template"]
+    paths       = ["resource/dist"]
     defaultFile = "index.html"
     delimiters  =  ["${", "}"]
     [viewer.data]
