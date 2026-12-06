@@ -6,7 +6,9 @@ package enter
 
 import (
 	"context"
+	"game_user/internal/consts"
 	"game_user/internal/controller/room"
+	"game_user/internal/service"
 	"sync"
 	"time"
 
@@ -69,6 +71,22 @@ func init() {
 		rm = room.NewRoomManager()
 	}
 	rmMu.Unlock()
+
+	// 注入房间心跳在线连接判断：优先查本进程内存连接，兜底查 redis 在线键
+	rm.HasOnlineConnection = func(r *room.Room) bool {
+		for _, p := range r.Players {
+			if p == nil || p.Type != room.Human || p.UserName == "" {
+				continue
+			}
+			if cl, _ := getClient(p.UserName); cl != nil {
+				return true
+			}
+			if service.Cache().Get(cacheCtx, consts.PlayerOnlinePrefix+p.UserName).Bytes() != nil {
+				return true
+			}
+		}
+		return false
+	}
 
 	clientCache = gcache.New()
 

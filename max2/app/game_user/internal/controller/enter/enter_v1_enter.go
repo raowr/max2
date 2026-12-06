@@ -131,6 +131,13 @@ func (c *ControllerV1) Enter(ctx context.Context, req *v1.EnterReq) (res *v1.Ent
 	}
 	clientsMu.Unlock()
 
+	// 重连场景：若该用户已在某个房间（进程重启/断线重连），恢复房间心跳续期
+	rmMu.RLock()
+	if p, ok := rm.PlayerList[userName]; ok && p.RoomID != "" {
+		room.StartHeartbeatByID(p.RoomID)
+	}
+	rmMu.RUnlock()
+
 	g.Log().Infof(ctx, "用户 %s 连接成功", userName)
 
 	// 启动协程（增加退出日志）
@@ -216,6 +223,7 @@ func (c *Client) handleInitRoom(ctx context.Context) {
 	c.clearRoom(ctx)
 	// 创建新房间和玩家
 	roomInfo := rm.CreateRoom(1) //创建比赛房
+	roomInfo.StartHeartbeat()
 	humanPlayer := roomInfo.CreatePlayer(c.userName, room.Human)
 	humanPlayer.UserName = c.userName
 	c.pid = humanPlayer.ID
@@ -253,7 +261,7 @@ func (c *Client) handleInitRoom(ctx context.Context) {
 	if err != nil {
 		g.Log().Error(ctx, err)
 	}
-	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, room.GetRoomTTL())
 
 	playerDTOs := getPlayers(roomInfo)
 
@@ -293,7 +301,7 @@ func (c *Client) handleInitRoom(ctx context.Context) {
 		if err != nil {
 			g.Log().Error(ctx, err)
 		}
-		service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+		service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, room.GetRoomTTL())
 
 		// 创建一个临时结构体，只包含可序列化的字段
 		playerDTOs := getPlayers(roomInfo)
@@ -321,6 +329,7 @@ func (c *Client) handleCreateRoom(ctx context.Context) {
 	c.clearRoom(ctx)
 
 	roomInfo := rm.CreateRoom(2) //创建好友房
+	roomInfo.StartHeartbeat()
 	// c.safeSendToRoomChan(ctx, roomInfo)
 
 	playerName := c.userName
@@ -342,7 +351,7 @@ func (c *Client) handleCreateRoom(ctx context.Context) {
 	if err != nil {
 		g.Log().Error(ctx, err)
 	}
-	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, room.GetRoomTTL())
 
 	// 推送玩家列表（处理JSON错误）
 	playerDTOs := getPlayers(roomInfo)
@@ -454,7 +463,8 @@ func (c *Client) handleJoinRoom(ctx context.Context, data string) {
 	if err != nil {
 		g.Log().Error(ctx, err)
 	}
-	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, room.GetRoomTTL())
+	room.StartHeartbeatByID(roomInfo.ID)
 
 	playerDTOs := getPlayers(&roomInfo)
 
@@ -530,7 +540,7 @@ func (c *Client) handleLeaveRoom(ctx context.Context) {
 	if err != nil {
 		g.Log().Error(ctx, err)
 	}
-	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, room.GetRoomTTL())
 
 	// 创建一个临时结构体，只包含可序列化的字段
 	playerDTOs := getPlayers(roomInfo)

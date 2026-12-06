@@ -98,6 +98,9 @@ func (rm *RoomManager) CreateRoom(roomType int) *Room {
 	// room.Rgtimer.Add(context.Background(), 1*time.Second, room.GameLoop)
 	// room.Rgtimer.Stop() //先停止
 
+	// 传播在线连接判断回调（心跳续期用）
+	room.HasOnlineConnection = rm.HasOnlineConnection
+
 	// 保存房间
 	rm.Rooms[roomID] = room
 
@@ -691,7 +694,7 @@ func (room *Room) GameLoop(ctx context.Context) {
 			if err != nil {
 				g.Log().Error(ctx, err)
 			}
-			service.Cache().Set(ctx, consts.RoomInfoPrefix+room.ID, roomJsonStr, 24*time.Hour)
+			service.Cache().Set(ctx, consts.RoomInfoPrefix+room.ID, roomJsonStr, GetRoomTTL())
 		}()
 		wg.Wait()
 		// 游戏结束后处理离线玩家（踢除等），由外部注入
@@ -1021,7 +1024,7 @@ func (room *Room) GameLoop(ctx context.Context) {
 	if err != nil {
 		g.Log().Error(ctx, err)
 	}
-	service.Cache().Set(ctx, consts.RoomInfoPrefix+room.ID, roomJsonStr, 24*time.Hour)
+	service.Cache().Set(ctx, consts.RoomInfoPrefix+room.ID, roomJsonStr, GetRoomTTL())
 
 	//通知用户,出牌，
 	data, _ := json.Marshal(struct {

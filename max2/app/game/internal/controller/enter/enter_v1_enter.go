@@ -17,6 +17,7 @@ import (
 	"game/internal/controller/room"
 	"game/internal/message"
 
+	"github.com/go-faker/faker/v4"
 	"github.com/gogf/gf/v2/encoding/gjson"
 	"github.com/gogf/gf/v2/frame/g" // 修正：GFv2 正确导入路径
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -233,7 +234,7 @@ func (c *Client) handleInitRoom(ctx context.Context) {
 	// 创建AI玩家，随机ai人数
 	aiCount := grand.N(0, 3)
 	for i := 0; i < aiCount; i++ {
-		aiName := fmt.Sprintf("帅锅%d号", i+1)
+		aiName := faker.ChineseName()
 		roomInfo.CreatePlayer(aiName, room.AI)
 	}
 

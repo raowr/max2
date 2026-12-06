@@ -78,6 +78,7 @@ func (c *Controller) handleInitRoom(ctx context.Context, req *v1.SendActionReq) 
 
 	// 创建新房间和玩家
 	roomInfo := rm.CreateRoom(1) //创建段位房
+	roomInfo.StartHeartbeat()
 	humanPlayer := roomInfo.CreatePlayer(req.From, room.Human)
 	humanPlayer.UserName = req.From
 	rm.PlayerList[humanPlayer.UserName] = humanPlayer // 关联用户与玩家
@@ -114,7 +115,7 @@ func (c *Controller) handleInitRoom(ctx context.Context, req *v1.SendActionReq) 
 	if err != nil {
 		g.Log().Error(ctx, err)
 	}
-	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, room.GetRoomTTL())
 
 	playerDTOs := getPlayers(roomInfo)
 	players, err := json.Marshal(playerDTOs)
@@ -166,7 +167,7 @@ func (c *Controller) handleInitRoom(ctx context.Context, req *v1.SendActionReq) 
 			g.Log().Error(localCtx, err)
 			return
 		}
-		service.Cache().Set(localCtx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+		service.Cache().Set(localCtx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, room.GetRoomTTL())
 
 		// 创建一个临时结构体，只包含可序列化的字段
 		playerDTOs := getPlayers(roomInfo)
@@ -203,6 +204,7 @@ func (c *Controller) handleCreateRoom(ctx context.Context, req *v1.SendActionReq
 	c.clearRoom(ctx, req)
 
 	roomInfo := rm.CreateRoom(2) //创建好友房
+	roomInfo.StartHeartbeat()
 	// c.safeSendToRoomChan(ctx, roomInfo)
 
 	playerName := req.From
@@ -223,7 +225,7 @@ func (c *Controller) handleCreateRoom(ctx context.Context, req *v1.SendActionReq
 	if err != nil {
 		g.Log().Error(ctx, err)
 	}
-	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, room.GetRoomTTL())
 
 	// 推送玩家列表（处理JSON错误）
 	playerDTOs := getPlayers(roomInfo)
@@ -334,7 +336,8 @@ func (c *Controller) handleJoinRoom(ctx context.Context, req *v1.SendActionReq) 
 	if err != nil {
 		g.Log().Error(ctx, err)
 	}
-	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, room.GetRoomTTL())
+	room.StartHeartbeatByID(roomInfo.ID)
 
 	playerDTOs := getPlayers(&roomInfo)
 
@@ -410,7 +413,7 @@ func (c *Controller) handleLeaveRoom(ctx context.Context, req *v1.SendActionReq)
 	if err != nil {
 		g.Log().Error(ctx, err)
 	}
-	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, room.GetRoomTTL())
 
 	// 创建一个临时结构体，只包含可序列化的字段
 	playerDTOs := getPlayers(roomInfo)
@@ -522,7 +525,7 @@ func (c *Controller) handlePlay(ctx context.Context, req *v1.SendActionReq) {
 	if err != nil {
 		g.Log().Error(ctx, err)
 	}
-	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, room.GetRoomTTL())
 
 	//发送日志 开始游戏
 	log_game.SendLog(&log_gamev1.SendLogReq{
@@ -817,7 +820,10 @@ func kickOfflineFromRoom(ctx context.Context, roomInfo *room.Room) bool {
 	if err != nil {
 		g.Log().Error(ctx, err)
 	}
-	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, 24*time.Hour)
+	service.Cache().Set(ctx, consts.RoomInfoPrefix+roomInfo.ID, roomJsonStr, room.GetRoomTTL())
+
+	// 清理离线玩家后，若仍有在线玩家则确保心跳继续运行
+	room.StartHeartbeatByID(roomInfo.ID)
 
 	// 通知房间内剩余玩家更新玩家列表
 	publishPlayersUpdate(ctx, roomInfo)
